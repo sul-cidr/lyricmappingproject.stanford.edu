@@ -75,13 +75,68 @@ function drawBubble(location, map, bubble) {
   circle._price = bubble.price;
   map.bubbleLayerGroup.addLayer(transparentCircle);
   map.bubbleLayerGroup.addLayer(circle);
+  // The invisible circle is only a bigger click target for the same city. Chrome
+  // makes an SVG element with a focus listener a tab stop, and bindTooltip adds
+  // one, so without this it would be an unnamed stop of its own.
+  transparentCircle.getElement()?.setAttribute("tabindex", "-1");
   if (bubble.popupHtml) {
     transparentCircle.bindPopup(bubble.popupHtml);
     circle.bindPopup(bubble.popupHtml);
+    makeKeyboardOperable(circle, bubble.city.infowindowName);
   }
   transparentCircle.bindTooltip(bubble.city.infowindowName);
   circle.bindTooltip(bubble.city.infowindowName);
   return [transparentCircle, circle];
+}
+
+/**
+ * Leaflet makes markers focusable but not paths, so this does for a circle what
+ * L.Marker's keyboard option does for a marker: a tab stop named for the city
+ * that opens its popup on Enter or Space. Only the visible circle gets one, so
+ * each city is a single stop. Focus moves into the popup, so it can be read and
+ * scrolled, and goes back to the circle when Escape or the close button shuts
+ * it. Leaflet's own Escape only works while the map container has focus.
+ * @param {any} circle a Leaflet circle, already on the map, with a popup bound
+ * @param {string} name
+ */
+function makeKeyboardOperable(circle, name) {
+  const element = circle.getElement();
+  if (!element) return;
+  element.setAttribute("tabindex", "0");
+  element.setAttribute("role", "button");
+  element.setAttribute("aria-label", name);
+
+  let openedByKeyboard = false;
+  const closeOnEscape = (/** @type {KeyboardEvent} */ event) => {
+    if (event.key === "Escape") circle.closePopup();
+  };
+
+  element.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    circle.openPopup();
+    const popup = circle.getPopup().getElement();
+    const content = popup?.querySelector(".leaflet-popup-content-wrapper");
+    if (!popup || !content) return;
+    openedByKeyboard = true;
+    popup.addEventListener("keydown", closeOnEscape);
+    content.setAttribute("tabindex", "-1");
+    content.focus();
+  });
+
+  circle.on("popupclose", () => {
+    if (!openedByKeyboard) return;
+    openedByKeyboard = false;
+    const popup = circle.getPopup().getElement();
+    popup?.removeEventListener("keydown", closeOnEscape);
+    // Take focus back only if it was still in the popup, or was dropped to the
+    // body when the popup went. Opening another city's popup closes this one
+    // too, and then focus belongs where the reader went.
+    const active = document.activeElement;
+    if (element.isConnected && (!active || active === document.body || popup?.contains(active))) {
+      element.focus();
+    }
+  });
 }
 
 /**
@@ -106,6 +161,9 @@ function drawLegends(map, bubbles) {
 function drawLegend(location, map, bubble) {
   if (map.getZoom() >= minimumZoomToShowLegend(bubble.price)) {
     const textMarker = L.marker(location, {
+      // The circle underneath is the city's tab stop. Without this every
+      // labelled city would be two stops with the same name.
+      keyboard: false,
       icon: L.divIcon({
         html: bubble.city.cityname,
         className: "text-below-marker"
