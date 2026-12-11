@@ -18,3 +18,11 @@
 .hide-legend {
   display: none;
 }
+
+/* City bubbles are focusable (drawBubbles.js), and a focus ring drawn around a
+   circle's bounding box reads poorly on a map, so outline the circle itself. */
+.leaflet-pane > svg path.leaflet-interactive:focus-visible {
+  outline: none;
+  stroke: #000;
+  stroke-width: 4px;
+}

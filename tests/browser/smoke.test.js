@@ -150,6 +150,9 @@ const mode = async (/** @type {string} */ id) => {
   await page.waitForTimeout(900);
 };
 
+/** City names such as "Ioulis (Ceos)" go into the patterns below. */
+const escapeRegExp = (/** @type {string} */ text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** Clicks the first drawn shape and returns its popup text. */
 const popupText = async () => {
   await page.locator(ARC_SELECTOR).first().click({ force: true });
@@ -210,6 +213,60 @@ describe("the map is usable", () => {
     assert.match(text, /Dates:/, "the popup has no dates");
     assert.match(text, /Citation:/, "the popup has no citation");
     assert.doesNotMatch(text, /undefined|NaN/, "the popup leaked undefined or NaN");
+  });
+
+  // Issue #372. Leaflet only makes markers focusable, and the bubbles are
+  // paths, so before this only the few cities with a label drawn were
+  // reachable without a mouse.
+  test("every bubble with a popup is a single, named tab stop", async () => {
+    await select("relationship_3");
+    const stops = page.locator('#map path.leaflet-interactive[tabindex="0"]');
+    assert.equal(await stops.count(), expectedPlacesBubbles({ type: "relationship", num: 3 }));
+    const names = await stops.evaluateAll(paths => paths.map(path => path.getAttribute("aria-label")));
+    assert.ok(
+      names.every(name => name && name.trim()),
+      "a bubble has no accessible name"
+    );
+    assert.deepEqual(await stops.evaluateAll(paths => [...new Set(paths.map(path => path.getAttribute("role")))]), [
+      "button"
+    ]);
+    assert.equal(await page.locator('#map .leaflet-marker-icon[tabindex="0"]').count(), 0, "a label is a tab stop too");
+  });
+
+  test("Tab reaches a bubble, Enter opens its popup, Escape closes it and returns focus", async () => {
+    await select("relationship_1");
+    await page.locator("#map").focus();
+    await page.keyboard.press("Tab");
+    const name = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+    assert.ok(name, "Tab from the map did not land on a bubble");
+
+    await page.keyboard.press("Enter");
+    const popup = page.locator(".leaflet-popup-content");
+    await popup.waitFor({ timeout: 5000 });
+    assert.match(await popup.innerText(), new RegExp(`POETS? BORN IN ${escapeRegExp(name.toUpperCase())}`));
+    assert.ok(
+      await page.evaluate(() => Boolean(document.activeElement?.closest(".leaflet-popup"))),
+      "focus did not move into the popup"
+    );
+
+    await page.keyboard.press("Escape");
+    await popup.waitFor({ state: "detached", timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), name);
+  });
+
+  test("Space opens the popup too, and the close button returns focus", async () => {
+    // Focus is still on the bubble the previous test closed.
+    const name = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+    assert.ok(name, "focus is not on a bubble");
+    await page.keyboard.press(" ");
+    const popup = page.locator(".leaflet-popup-content");
+    await popup.waitFor({ timeout: 5000 });
+    assert.match(await popup.innerText(), new RegExp(`BORN IN ${escapeRegExp(name.toUpperCase())}`));
+
+    await page.locator(".leaflet-popup-close-button").focus();
+    await page.keyboard.press("Enter");
+    await popup.waitFor({ state: "detached", timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), name);
   });
 
   test("the control bar offers every map's filters", async () => {
